@@ -17,8 +17,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 60
     env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      IOS_EXPORT_METHOD: ${{ vars.IOS_EXPORT_METHOD }}
+      GH_TOKEN: ${{ github.token }}
       BUNDLE_ID: cn.whohh.chaoxingsignfaker
     steps:
       - name: Checkout
@@ -55,161 +54,64 @@ jobs:
           echo "PRERELEASE=$PRERELEASE" >> "$GITHUB_ENV"
           echo "Resolved $TAG -> version $BASE_VERSION build ${GITHUB_RUN_NUMBER}, prerelease=$PRERELEASE"
 
-      - name: Check signing configuration
-        env:
-          IOS_CERTIFICATE_P12_BASE64: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
-          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
-          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
-          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+      - name: Build unsigned IPA
         run: |
           set -euo pipefail
-          for name in IOS_CERTIFICATE_P12_BASE64 IOS_CERTIFICATE_PASSWORD IOS_PROVISIONING_PROFILE_BASE64 IOS_TEAM_ID; do
-            if [ -z "${!name:-}" ]; then
-              echo "::error::Missing GitHub secret: $name"
-              exit 1
-            fi
-          done
-          echo "Signing secrets are present"
-
-      - name: Import and validate signing assets
-        env:
-          IOS_CERTIFICATE_P12_BASE64: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
-          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
-          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
-          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
-        run: |
-          set -euo pipefail
-          KEYCHAIN_PATH="$RUNNER_TEMP/signing.keychain-db"
-          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
-          CERT_PATH="$RUNNER_TEMP/signing-cert.p12"
-          PROFILE_PATH="$RUNNER_TEMP/signing-profile.mobileprovision"
-          PROFILE_PLIST="$RUNNER_TEMP/signing-profile.plist"
-          printf '%s' "$IOS_CERTIFICATE_P12_BASE64" | base64 -D > "$CERT_PATH"
-          printf '%s' "$IOS_PROVISIONING_PROFILE_BASE64" | base64 -D > "$PROFILE_PATH"
-          security cms -D -i "$PROFILE_PATH" > "$PROFILE_PLIST"
-          PROFILE_NAME="$(/usr/libexec/PlistBuddy -c 'Print :Name' "$PROFILE_PLIST")"
-          PROFILE_TEAM="$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$PROFILE_PLIST")"
-          PROFILE_APP_ID="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$PROFILE_PLIST")"
-          if [ "$PROFILE_TEAM" != "$IOS_TEAM_ID" ]; then
-            echo "::error::Provisioning profile team '$PROFILE_TEAM' does not match IOS_TEAM_ID"
-            exit 1
-          fi
-          if [ "$PROFILE_APP_ID" != "$IOS_TEAM_ID.$BUNDLE_ID" ]; then
-            echo "::error::Provisioning profile application identifier '$PROFILE_APP_ID' does not match $IOS_TEAM_ID.$BUNDLE_ID"
-            exit 1
-          fi
-          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
-          cp "$PROFILE_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_NAME.mobileprovision"
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security import "$CERT_PATH" -k "$KEYCHAIN_PATH" -P "$IOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" >/dev/null
-          security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
-          if ! security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep -Eq '^[[:space:]]*1\)'; then
-            echo "::error::No valid code signing identity was imported"
-            exit 1
-          fi
-          EXPORT_METHOD="${IOS_EXPORT_METHOD:-debugging}"
-          case "$EXPORT_METHOD" in
-            development|debugging) SIGN_IDENTITY="Apple Development" ;;
-            ad-hoc|app-store-connect|enterprise) SIGN_IDENTITY="Apple Distribution" ;;
-            *) echo "::error::Unsupported IOS_EXPORT_METHOD: $EXPORT_METHOD"; exit 1 ;;
-          esac
-          echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
-          echo "IOS_TEAM_ID=$IOS_TEAM_ID" >> "$GITHUB_ENV"
-          echo "PROFILE_NAME=$PROFILE_NAME" >> "$GITHUB_ENV"
-          echo "EXPORT_METHOD=$EXPORT_METHOD" >> "$GITHUB_ENV"
-          echo "SIGN_IDENTITY=$SIGN_IDENTITY" >> "$GITHUB_ENV"
-
-      - name: Archive and export
-        run: |
-          set -euo pipefail
-          ARCHIVE="$RUNNER_TEMP/ChaoxingSignFaker.xcarchive"
-          EXPORT_DIR="$RUNNER_TEMP/export"
           DERIVED_DATA="$RUNNER_TEMP/DerivedData"
-          RELEASE_DIR="$RUNNER_TEMP/release"
-          rm -rf "$ARCHIVE" "$EXPORT_DIR" "$DERIVED_DATA" "$RELEASE_DIR"
-          mkdir -p "$EXPORT_DIR"
+          rm -rf "$DERIVED_DATA"
           xcodebuild \
             -project ChaoxingSignFaker.xcodeproj \
             -scheme ChaoxingSignFaker \
             -configuration Release \
+            -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath "$DERIVED_DATA" \
-            -archivePath "$ARCHIVE" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY= \
             CODE_SIGN_STYLE=Automatic \
-            DEVELOPMENT_TEAM="$IOS_TEAM_ID" \
-            CODE_SIGN_IDENTITY="$SIGN_IDENTITY" \
             MARKETING_VERSION="$BASE_VERSION" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
-            archive 2>&1 | tee "$RUNNER_TEMP/archive.log"
-          APP="$ARCHIVE/Products/Applications/ChaoxingSignFaker.app"
-          test -d "$APP"
-          ARCHIVE_BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"
-          ARCHIVE_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")"
-          ARCHIVE_BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist")"
-          if [ "$ARCHIVE_BUNDLE" != "$BUNDLE_ID" ] || [ "$ARCHIVE_VERSION" != "$BASE_VERSION" ] || [ "$ARCHIVE_BUILD" != "$BUILD_NUMBER" ]; then
-            echo "::error::Archive metadata mismatch: bundle=$ARCHIVE_BUNDLE version=$ARCHIVE_VERSION build=$ARCHIVE_BUILD"
+            build 2>&1 | tee "$RUNNER_TEMP/build.log"
+          APP="$(find "$DERIVED_DATA/Build/Products/Release-iphoneos" -maxdepth 1 -name 'ChaoxingSignFaker.app' | head -n 1)"
+          if [ -z "$APP" ] || [ ! -d "$APP" ]; then
+            echo "::error::Built app was not found"
             exit 1
           fi
-          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-              <key>method</key>
-              <string>${EXPORT_METHOD}</string>
-              <key>signingStyle</key>
-              <string>automatic</string>
-              <key>teamID</key>
-              <string>${IOS_TEAM_ID}</string>
-              <key>stripSwiftSymbols</key>
-              <true/>
-              <key>compileBitcode</key>
-              <false/>
-              <key>destination</key>
-              <string>export</string>
-          </dict>
-          </plist>
-          EOF
-          xcodebuild \
-            -exportArchive \
-            -archivePath "$ARCHIVE" \
-            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
-            -exportPath "$EXPORT_DIR" 2>&1 | tee "$RUNNER_TEMP/export.log"
-          IPA="$(find "$EXPORT_DIR" -name '*.ipa' | head -n 1)"
-          if [ -z "$IPA" ]; then
-            echo "::error::No IPA was exported"
+          APP_BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"
+          APP_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")"
+          APP_BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist")"
+          if [ "$APP_BUNDLE" != "$BUNDLE_ID" ] || [ "$APP_VERSION" != "$BASE_VERSION" ] || [ "$APP_BUILD" != "$BUILD_NUMBER" ]; then
+            echo "::error::Built app metadata mismatch: bundle=$APP_BUNDLE version=$APP_VERSION build=$APP_BUILD"
             exit 1
           fi
-          IPA_INSPECT="$RUNNER_TEMP/ipa-inspect"
-          rm -rf "$IPA_INSPECT"
-          mkdir -p "$IPA_INSPECT"
-          unzip -q "$IPA" -d "$IPA_INSPECT"
-          IPA_APP="$IPA_INSPECT/Payload/ChaoxingSignFaker.app"
-          test -d "$IPA_APP"
-          codesign --verify --deep --strict --verbose=2 "$IPA_APP" 2>&1 | tee "$RUNNER_TEMP/codesign-verify.log"
-          IPA_BUNDLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$IPA_APP/Info.plist")"
-          IPA_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$IPA_APP/Info.plist")"
-          IPA_BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$IPA_APP/Info.plist")"
-          if [ "$IPA_BUNDLE" != "$BUNDLE_ID" ] || [ "$IPA_VERSION" != "$BASE_VERSION" ] || [ "$IPA_BUILD" != "$BUILD_NUMBER" ]; then
-            echo "::error::IPA metadata mismatch: bundle=$IPA_BUNDLE version=$IPA_VERSION build=$IPA_BUILD"
-            exit 1
-          fi
-          mkdir -p "$RELEASE_DIR"
-          cp "$IPA" "$RELEASE_DIR/ChaoxingSignFaker-${VERSION}.ipa"
-          if [ -d "$ARCHIVE/dSYMs" ]; then
-            ditto -c -k --sequesterRsrc --keepParent "$ARCHIVE/dSYMs" "$RELEASE_DIR/ChaoxingSignFaker-${VERSION}.dSYMs.zip"
+          IPA_DIR="$RUNNER_TEMP/ipa"
+          RELEASE_DIR="$RUNNER_TEMP/release"
+          rm -rf "$IPA_DIR" "$RELEASE_DIR"
+          mkdir -p "$IPA_DIR/Payload" "$RELEASE_DIR"
+          cp -R "$APP" "$IPA_DIR/Payload/"
+          IPA_NAME="ChaoxingSignFaker-${VERSION}-unsigned.ipa"
+          (
+            cd "$IPA_DIR"
+            ditto -c -k --sequesterRsrc --keepParent Payload "$RELEASE_DIR/$IPA_NAME"
+          )
+          DSYM="$(find "$DERIVED_DATA/Build/Products/Release-iphoneos" -maxdepth 1 -name '*.dSYM' | head -n 1)"
+          if [ -n "$DSYM" ] && [ -d "$DSYM" ]; then
+            ditto -c -k --sequesterRsrc --keepParent "$DSYM" "$RELEASE_DIR/ChaoxingSignFaker-${VERSION}-unsigned.dSYMs.zip"
           fi
           (
             cd "$RELEASE_DIR"
-            if [ -f "ChaoxingSignFaker-${VERSION}.dSYMs.zip" ]; then
-              shasum -a 256 "ChaoxingSignFaker-${VERSION}.ipa" "ChaoxingSignFaker-${VERSION}.dSYMs.zip" > SHA256SUMS
+            if [ -f "ChaoxingSignFaker-${VERSION}-unsigned.dSYMs.zip" ]; then
+              shasum -a 256 "$IPA_NAME" "ChaoxingSignFaker-${VERSION}-unsigned.dSYMs.zip" > SHA256SUMS
             else
-              shasum -a 256 "ChaoxingSignFaker-${VERSION}.ipa" > SHA256SUMS
+              shasum -a 256 "$IPA_NAME" > SHA256SUMS
             fi
           )
+          IPA_INSPECT="$RUNNER_TEMP/ipa-inspect"
+          rm -rf "$IPA_INSPECT"
+          mkdir -p "$IPA_INSPECT"
+          unzip -q "$RELEASE_DIR/$IPA_NAME" -d "$IPA_INSPECT"
+          test -d "$IPA_INSPECT/Payload/ChaoxingSignFaker.app"
           echo "Release files:"
           ls -lh "$RELEASE_DIR"
 
@@ -217,25 +119,26 @@ jobs:
         run: |
           set -euo pipefail
           RELEASE_DIR="$RUNNER_TEMP/release"
-          IPA="$RELEASE_DIR/ChaoxingSignFaker-${VERSION}.ipa"
-          DYSM="$RELEASE_DIR/ChaoxingSignFaker-${VERSION}.dSYMs.zip"
+          IPA="$RELEASE_DIR/ChaoxingSignFaker-${VERSION}-unsigned.ipa"
+          DYSM="$RELEASE_DIR/ChaoxingSignFaker-${VERSION}-unsigned.dSYMs.zip"
           SHA="$RELEASE_DIR/SHA256SUMS"
           ASSETS=("$IPA" "$SHA")
           if [ -f "$DYSM" ]; then
             ASSETS=("$IPA" "$DYSM" "$SHA")
           fi
+          BODY="未签名 IPA，请使用自己的证书签名后安装（AltStore / TrollStore / Sideloadly）；签名前无法在普通设备上直接安装"
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "${ASSETS[@]}" --clobber
             if [ "$PRERELEASE" = "true" ]; then
-              gh release edit "$GITHUB_REF_NAME" --prerelease
+              gh release edit "$GITHUB_REF_NAME" --prerelease --notes "$BODY"
             else
-              gh release edit "$GITHUB_REF_NAME" --latest
+              gh release edit "$GITHUB_REF_NAME" --latest --notes "$BODY"
             fi
           else
             if [ "$PRERELEASE" = "true" ]; then
-              gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes --target "$GITHUB_SHA" --prerelease
+              gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "$BODY" --target "$GITHUB_SHA" --prerelease
             else
-              gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes --target "$GITHUB_SHA" --latest
+              gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "$BODY" --target "$GITHUB_SHA" --latest
             fi
             gh release upload "$GITHUB_REF_NAME" "${ASSETS[@]}" --clobber
           fi
@@ -243,11 +146,4 @@ jobs:
       - name: Cleanup
         if: always()
         run: |
-          rm -rf "$RUNNER_TEMP/ChaoxingSignFaker.xcarchive" "$RUNNER_TEMP/export" "$RUNNER_TEMP/DerivedData" "$RUNNER_TEMP/release" "$RUNNER_TEMP/ipa-inspect" "$RUNNER_TEMP/ExportOptions.plist" "$RUNNER_TEMP/archive.log" "$RUNNER_TEMP/export.log" "$RUNNER_TEMP/codesign-verify.log" "$RUNNER_TEMP/signing-cert.p12" "$RUNNER_TEMP/signing-profile.mobileprovision" "$RUNNER_TEMP/signing-profile.plist"
-          if [ -n "${PROFILE_NAME:-}" ]; then
-            rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_NAME.mobileprovision"
-          fi
-          if [ -n "${KEYCHAIN_PATH:-}" ]; then
-            security delete-keychain "$KEYCHAIN_PATH" >/dev/null 2>&1 || true
-            security list-keychain -d user -s login.keychain-db >/dev/null 2>&1 || true
-          fi
+          rm -rf "$RUNNER_TEMP/DerivedData" "$RUNNER_TEMP/ipa" "$RUNNER_TEMP/ipa-inspect" "$RUNNER_TEMP/release" "$RUNNER_TEMP/build.log"
