@@ -13,32 +13,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  validate:
-    runs-on: macos-15
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-
-      - name: Select Xcode
-        run: |
-          set -euo pipefail
-          if [ -d /Applications/Xcode_16.4.app ]; then
-            sudo xcode-select -s /Applications/Xcode_16.4.app
-          fi
-          xcodebuild -version
-
-      - name: Build simulator target
-        run: |
-          set -euo pipefail
-          xcodebuild             -project ChaoxingSignFaker.xcodeproj             -scheme ChaoxingSignFaker             -configuration Debug             -sdk iphonesimulator             -destination 'generic/platform=iOS Simulator'             build 2>&1 | tee "$RUNNER_TEMP/preflight.log"
-
   release:
-    needs: validate
     runs-on: macos-15
     timeout-minutes: 60
     env:
@@ -48,7 +23,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Select Xcode
         run: |
@@ -84,7 +59,7 @@ jobs:
           set -euo pipefail
           DERIVED_DATA="$RUNNER_TEMP/DerivedData"
           rm -rf "$DERIVED_DATA"
-          xcodebuild \
+          xcodebuild -quiet \
             -project ChaoxingSignFaker.xcodeproj \
             -scheme ChaoxingSignFaker \
             -configuration Release \
@@ -95,8 +70,12 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY= \
             CODE_SIGN_STYLE=Automatic \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            ENABLE_PREVIEWS=NO \
             MARKETING_VERSION="$BASE_VERSION" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            -parallelizeTargets \
+            -jobs "$(sysctl -n hw.ncpu)" \
             build 2>&1 | tee "$RUNNER_TEMP/build.log"
           APP="$(find "$DERIVED_DATA/Build/Products/Release-iphoneos" -maxdepth 1 -name 'ChaoxingSignFaker.app' | head -n 1)"
           if [ -z "$APP" ] || [ ! -d "$APP" ]; then
