@@ -1,0 +1,205 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-15
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      IOS_EXPORT_METHOD: ${{ vars.IOS_EXPORT_METHOD }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          BASE_VERSION="${VERSION%%-*}"
+          if ! printf '%s' "$BASE_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::Tag must look like v1.2.3 or v1.2.3-test.1"
+            exit 1
+          fi
+          if printf '%s' "$VERSION" | grep -q -- '-'; then
+            PRERELEASE=true
+          else
+            PRERELEASE=false
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "BASE_VERSION=$BASE_VERSION" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+          echo "PRERELEASE=$PRERELEASE" >> "$GITHUB_ENV"
+          echo "Resolved $TAG -> version $BASE_VERSION build ${GITHUB_RUN_NUMBER}, prerelease=$PRERELEASE"
+
+      - name: Check signing configuration
+        env:
+          IOS_CERTIFICATE_P12_BASE64: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          IOS_PROVISIONING_PROFILE_SPECIFIER: ${{ secrets.IOS_PROVISIONING_PROFILE_SPECIFIER }}
+        run: |
+          set -euo pipefail
+          for name in IOS_CERTIFICATE_P12_BASE64 IOS_CERTIFICATE_PASSWORD IOS_PROVISIONING_PROFILE_BASE64 IOS_TEAM_ID IOS_PROVISIONING_PROFILE_SPECIFIER; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Missing GitHub secret: $name"
+              exit 1
+            fi
+          done
+          echo "Signing secrets are present"
+
+      - name: Import signing assets
+        env:
+          IOS_CERTIFICATE_P12_BASE64: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          IOS_PROVISIONING_PROFILE_SPECIFIER: ${{ secrets.IOS_PROVISIONING_PROFILE_SPECIFIER }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN_PATH="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+          CERT_PATH="$RUNNER_TEMP/signing-cert.p12"
+          PROFILE_PATH="$RUNNER_TEMP/signing-profile.mobileprovision"
+          printf '%s' "$IOS_CERTIFICATE_P12_BASE64" | base64 -D > "$CERT_PATH"
+          printf '%s' "$IOS_PROVISIONING_PROFILE_BASE64" | base64 -D > "$PROFILE_PATH"
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          cp "$PROFILE_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/$IOS_PROVISIONING_PROFILE_SPECIFIER.mobileprovision"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -k "$KEYCHAIN_PATH" -P "$IOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" >/dev/null
+          security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
+          EXPORT_METHOD="${IOS_EXPORT_METHOD:-development}"
+          case "$EXPORT_METHOD" in
+            development) SIGN_IDENTITY="Apple Development" ;;
+            ad-hoc|app-store-connect|enterprise) SIGN_IDENTITY="Apple Distribution" ;;
+            *) echo "::error::Unsupported IOS_EXPORT_METHOD: $EXPORT_METHOD"; exit 1 ;;
+          esac
+          echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+          echo "IOS_TEAM_ID=$IOS_TEAM_ID" >> "$GITHUB_ENV"
+          echo "IOS_PROVISIONING_PROFILE_SPECIFIER=$IOS_PROVISIONING_PROFILE_SPECIFIER" >> "$GITHUB_ENV"
+          echo "EXPORT_METHOD=$EXPORT_METHOD" >> "$GITHUB_ENV"
+          echo "SIGN_IDENTITY=$SIGN_IDENTITY" >> "$GITHUB_ENV"
+
+      - name: Archive and export
+        run: |
+          set -euo pipefail
+          ARCHIVE="$RUNNER_TEMP/ChaoxingSignFaker.xcarchive"
+          EXPORT_DIR="$RUNNER_TEMP/export"
+          rm -rf "$ARCHIVE" "$EXPORT_DIR"
+          mkdir -p "$EXPORT_DIR"
+          xcodebuild \
+            -project ChaoxingSignFaker.xcodeproj \
+            -scheme ChaoxingSignFaker \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$ARCHIVE" \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="$IOS_TEAM_ID" \
+            CODE_SIGN_IDENTITY="$SIGN_IDENTITY" \
+            PROVISIONING_PROFILE_SPECIFIER="$IOS_PROVISIONING_PROFILE_SPECIFIER" \
+            MARKETING_VERSION="$BASE_VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            archive 2>&1 | tee "$RUNNER_TEMP/archive.log"
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+              <key>method</key>
+              <string>${EXPORT_METHOD}</string>
+              <key>signingStyle</key>
+              <string>manual</string>
+              <key>teamID</key>
+              <string>${IOS_TEAM_ID}</string>
+              <key>stripSwiftSymbols</key>
+              <true/>
+              <key>compileBitcode</key>
+              <false/>
+              <key>destination</key>
+              <string>export</string>
+              <key>provisioningProfiles</key>
+              <dict>
+                  <key>cn.whohh.chaoxingsignfaker</key>
+                  <string>${IOS_PROVISIONING_PROFILE_SPECIFIER}</string>
+              </dict>
+          </dict>
+          </plist>
+          EOF
+          xcodebuild \
+            -exportArchive \
+            -archivePath "$ARCHIVE" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$EXPORT_DIR" 2>&1 | tee "$RUNNER_TEMP/export.log"
+          IPA="$(find "$EXPORT_DIR" -name '*.ipa' | head -n 1)"
+          if [ -z "$IPA" ]; then
+            echo "::error::No IPA was exported"
+            exit 1
+          fi
+          RELEASE_DIR="$RUNNER_TEMP/release"
+          rm -rf "$RELEASE_DIR"
+          mkdir -p "$RELEASE_DIR"
+          cp "$IPA" "$RELEASE_DIR/ChaoxingSignFaker-${VERSION}.ipa"
+          if [ -d "$ARCHIVE/dSYMs" ]; then
+            ditto -c -k --sequesterRsrc --keepParent "$ARCHIVE/dSYMs" "$RELEASE_DIR/ChaoxingSignFaker-${VERSION}.dSYMs.zip"
+          fi
+          (
+            cd "$RELEASE_DIR"
+            if [ -f "ChaoxingSignFaker-${VERSION}.dSYMs.zip" ]; then
+              shasum -a 256 "ChaoxingSignFaker-${VERSION}.ipa" "ChaoxingSignFaker-${VERSION}.dSYMs.zip" > SHA256SUMS
+            else
+              shasum -a 256 "ChaoxingSignFaker-${VERSION}.ipa" > SHA256SUMS
+            fi
+          )
+          echo "Release files:"
+          ls -lh "$RELEASE_DIR"
+
+      - name: Publish release
+        run: |
+          set -euo pipefail
+          RELEASE_DIR="$RUNNER_TEMP/release"
+          IPA="$RELEASE_DIR/ChaoxingSignFaker-${VERSION}.ipa"
+          DYSM="$RELEASE_DIR/ChaoxingSignFaker-${VERSION}.dSYMs.zip"
+          SHA="$RELEASE_DIR/SHA256SUMS"
+          ASSETS=("$IPA" "$SHA")
+          if [ -f "$DYSM" ]; then
+            ASSETS=("$IPA" "$DYSM" "$SHA")
+          fi
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${ASSETS[@]}" --clobber
+            if [ "$PRERELEASE" = "true" ]; then
+              gh release edit "$GITHUB_REF_NAME" --prerelease
+            fi
+          else
+            if [ "$PRERELEASE" = "true" ]; then
+              gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes --target "$GITHUB_SHA" --prerelease
+            else
+              gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes --target "$GITHUB_SHA" --latest
+            fi
+            gh release upload "$GITHUB_REF_NAME" "${ASSETS[@]}" --clobber
+          fi
+
+      - name: Cleanup
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/ChaoxingSignFaker.xcarchive" "$RUNNER_TEMP/export" "$RUNNER_TEMP/release" "$RUNNER_TEMP/ExportOptions.plist" "$RUNNER_TEMP/archive.log" "$RUNNER_TEMP/export.log" "$RUNNER_TEMP/signing-cert.p12" "$RUNNER_TEMP/signing-profile.mobileprovision"
+          if [ -n "${KEYCHAIN_PATH:-}" ]; then
+            security delete-keychain "$KEYCHAIN_PATH" >/dev/null 2>&1 || true
+            security list-keychain -d user -s login.keychain-db >/dev/null 2>&1 || true
+          fi
