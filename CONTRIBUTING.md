@@ -50,3 +50,16 @@ xcodebuild \
 2. 涉及的协议/接口；
 3. 验证方式（模拟器、真机或本地工具）；
 4. 是否影响已有的签到类型或代签数据。
+
+## 发布
+
+- 推送 `v1.0.0` 这类 tag 会创建正式 Release
+- 推送 `v1.0.0-test.1`、`v1.0.0-rc.1` 这类 tag 会创建 Pre-release
+- Workflow 使用 automatic signing，兼容 Xcode-managed Apple Development profile
+- 需要 GitHub Actions secrets：
+  - `IOS_CERTIFICATE_P12_BASE64`
+  - `IOS_CERTIFICATE_PASSWORD`
+  - `IOS_PROVISIONING_PROFILE_BASE64`
+  - `IOS_TEAM_ID`
+- 可选仓库变量 `IOS_EXPORT_METHOD`，默认 `debugging`；没有付费 distribution 证书时保持默认即可
+- 构建产物只上传到 GitHub Release，不使用 `actions/upload-artifact`，任务结束前会清理构建目录和临时 keychain
