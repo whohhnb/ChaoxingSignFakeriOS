@@ -37,7 +37,8 @@ struct LoginView: View {
                             .keyboardType(.numberPad)
                             .textContentType(.telephoneNumber)
                             .focused($focusedField, equals: .phone)
-                            .padding(14)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 50)
                             .background(Color.appElevated)
                             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
@@ -50,12 +51,14 @@ struct LoginView: View {
                             ZStack(alignment: .leading) {
                                 SecureField("学习通密码", text: $password)
                                     .focused($focusedField, equals: .passwordSecure)
+                                    .frame(minHeight: 50)
                                     .opacity(showPassword ? 0 : 1)
                                     .allowsHitTesting(!showPassword)
                                     .accessibilityHidden(showPassword)
 
                                 TextField("学习通密码", text: $password)
                                     .focused($focusedField, equals: .passwordPlain)
+                                    .frame(minHeight: 50)
                                     .opacity(showPassword ? 1 : 0)
                                     .allowsHitTesting(showPassword)
                                     .accessibilityHidden(!showPassword)
@@ -82,7 +85,8 @@ struct LoginView: View {
                             .buttonStyle(PressableButtonStyle())
                             .accessibilityLabel(showPassword ? "隐藏密码" : "显示密码")
                         }
-                        .padding(14)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 50)
                         .background(Color.appElevated)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 

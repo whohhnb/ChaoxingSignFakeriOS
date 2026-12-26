@@ -229,7 +229,8 @@ struct AddOtherUserSheet: View {
                         .keyboardType(.phonePad)
                         .textContentType(.telephoneNumber)
                         .focused($focusedField, equals: .phone)
-                        .padding(12)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 48)
                         .background(Color.appElevated)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
@@ -237,12 +238,14 @@ struct AddOtherUserSheet: View {
                         ZStack(alignment: .leading) {
                             SecureField("学习通密码", text: $password)
                                 .focused($focusedField, equals: .passwordSecure)
+                                .frame(minHeight: 48)
                                 .opacity(showPassword ? 0 : 1)
                                 .allowsHitTesting(!showPassword)
                                 .accessibilityHidden(showPassword)
 
                             TextField("学习通密码", text: $password)
                                 .focused($focusedField, equals: .passwordPlain)
+                                .frame(minHeight: 48)
                                 .opacity(showPassword ? 1 : 0)
                                 .allowsHitTesting(showPassword)
                                 .accessibilityHidden(!showPassword)
@@ -269,7 +272,8 @@ struct AddOtherUserSheet: View {
                         .buttonStyle(PressableButtonStyle())
                         .accessibilityLabel(showPassword ? "隐藏密码" : "显示密码")
                     }
-                    .padding(12)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 48)
                     .background(Color.appElevated)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 

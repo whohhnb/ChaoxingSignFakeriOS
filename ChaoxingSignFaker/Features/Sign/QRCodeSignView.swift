@@ -719,7 +719,7 @@ struct QRCodeSignView: View {
             }
             .buttonStyle(SecondaryButtonStyle())
         }
-        .padding(12)
+        .padding(.vertical, 12)
         .card(padding: 12)
     }
 
@@ -1361,8 +1361,7 @@ struct QRCodeSignView: View {
                 if parsed.isStatic {
                     app.toast = ToastMessage(text: "静态二维码不支持连续扫码，请扫描动态二维码", isError: true)
                 } else if model.status == .ready,
-                          !model.selection.isEmpty,
-                          model.signInfo.intValue("ifopenAddress") != 1 {
+                          !model.selection.isEmpty {
                     startContinuous(model, destination: resolved)
                 }
             } else {
