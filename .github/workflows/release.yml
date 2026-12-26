@@ -28,9 +28,11 @@ jobs:
       - name: Select Xcode
         run: |
           set -euo pipefail
-          if [ -d /Applications/Xcode_16.4.app ]; then
-            sudo xcode-select -s /Applications/Xcode_16.4.app
+          if [ ! -d /Applications/Xcode_26.3.app ]; then
+            echo "::error::Xcode 26.3 is not installed on this runner"
+            exit 1
           fi
+          sudo xcode-select -s /Applications/Xcode_26.3.app
           xcodebuild -version
 
       - name: Resolve version
