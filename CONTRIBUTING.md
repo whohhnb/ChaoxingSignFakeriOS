@@ -53,8 +53,8 @@ xcodebuild \
 
 ## 发布
 
-- 推送 `v1.2.3` 这类 tag 会创建正式 Release
-- 推送 `v1.2.3-test.1`、`v1.2.3-rc.1` 这类 tag 会创建 Pre-release
+- 推送 `v1.2.4` 这类 tag 会创建正式 Release
+- 推送 `v1.2.4-test.1`、`v1.2.4-rc.1` 这类 tag 会创建 Pre-release
 - Release 资产是未签名 IPA，用户自行签名后安装
 - Workflow 不需要证书、private key 或 provisioning profile secrets
 - 构建产物只上传到 GitHub Release，不使用 `actions/upload-artifact`，任务结束前会清理构建目录

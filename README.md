@@ -1,7 +1,7 @@
 <p>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/whohhnb/ChaoxingSignFakeriOS/main/docs/assets/logo-dark.png?v=1.2.3">
-    <img alt="随地大小签" src="https://raw.githubusercontent.com/whohhnb/ChaoxingSignFakeriOS/main/docs/assets/logo-light.png?v=1.2.3" width="520">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/whohhnb/ChaoxingSignFakeriOS/main/docs/assets/logo-dark.png?v=1.2.4">
+    <img alt="随地大小签" src="https://raw.githubusercontent.com/whohhnb/ChaoxingSignFakeriOS/main/docs/assets/logo-light.png?v=1.2.4" width="520">
   </picture>
 </p>
 
